@@ -1,8 +1,8 @@
 import * as THREE from "three";
-import { HEX, mix, srgb, vary } from "./color";
-import { fordLayout } from "./field";
-import { noise2 } from "./noise";
-import { triCount, writeColor } from "./pen";
+import { HEX, mix, srgb, vary } from "./color.ts";
+import { FORD_SEAT, fordLayout, fromStoneLocal, meshHeight, type FordStone } from "./field.ts";
+import { noise2 } from "./noise.ts";
+import { triCount, writeColor } from "./pen.ts";
 
 function stoneGeo(seed: number): THREE.BufferGeometry {
   const geo = new THREE.IcosahedronGeometry(1, 1);
@@ -19,6 +19,34 @@ function stoneGeo(seed: number): THREE.BufferGeometry {
   const bb = geo.boundingBox!;
   geo.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
   return geo;
+}
+
+/**
+ * Seat a stone: its top lands on the layout top, its lowest point sits FORD_SEAT into the bed and no
+ * lower-half vertex stands above the drawn bed (no air gap). Returns base y and height scale.
+ */
+export function seatStone(geo: THREE.BufferGeometry, s: FordStone): { y: number; sy: number } {
+  geo.computeBoundingBox();
+  const H = geo.boundingBox!.max.y;
+  const pos = geo.getAttribute("position");
+  const low: { y: number; bed: number }[] = [];
+  let bottomBed = Infinity;
+  for (let i = 0; i < pos.count; i++) {
+    const ly = pos.getY(i);
+    if (ly > H * 0.5) continue;
+    const w = fromStoneLocal(s, pos.getX(i), pos.getZ(i));
+    const bed = meshHeight(w.x, w.z);
+    low.push({ y: ly, bed });
+    if (ly < 1e-4) bottomBed = Math.min(bottomBed, bed);
+  }
+  let y = bottomBed - FORD_SEAT;
+  for (let k = 0; k < 6; k++) {
+    const sy = (s.top - y) / H;
+    let next = bottomBed - FORD_SEAT;
+    for (const v of low) next = Math.min(next, v.bed - v.y * sy);
+    y = next;
+  }
+  return { y, sy: (s.top - y) / H };
 }
 
 export function buildFord() {
@@ -53,11 +81,13 @@ export function buildFord() {
     geo.setAttribute("color", col);
     const mesh = new THREE.Mesh(geo, s.wet ? wet : dry);
     mesh.name = s.name;
-    mesh.position.set(s.x, s.ground, s.z);
-    mesh.rotation.y = i * 0.4;
+    const seat = seatStone(geo, s);
+    mesh.position.set(s.x, seat.y, s.z);
+    mesh.scale.y = seat.sy;
+    mesh.rotation.y = s.yaw;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    mesh.userData = { tris: triCount(geo), pivot: "bottom center, ground contact" };
+    mesh.userData = { tris: triCount(geo), pivot: "bottom center, seated 3 cm into the bed", top: s.top };
     tris += triCount(geo);
     group.add(mesh);
   });
@@ -65,7 +95,7 @@ export function buildFord() {
   group.userData = {
     pivot: "first stone, ground contact",
     role: "stepping-stone ford",
-    anchor: [first.x, first.ground, first.z],
+    anchor: [first.x, first.ground - FORD_SEAT, first.z],
   };
   return { group, tris, stones };
 }
