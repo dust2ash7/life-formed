@@ -1,8 +1,25 @@
 import * as THREE from "three";
-import { HEX, mix, srgb, vary, type RGB } from "./color";
-import { WATER_Y, X0, X1, Z0, Z1, FORD_Z, channelX, sampleHeight, shelfAt, smoothstep, terrainSrgb } from "./field";
-import { noise2 } from "./noise";
-import { triCount, writeColor } from "./pen";
+import { HEX, mix, srgb, vary, type RGB } from "./color.ts";
+import {
+  DRY_BAND,
+  SEG_X,
+  SEG_Z,
+  WATER_Y,
+  WET_BAND,
+  X0,
+  X1,
+  Z0,
+  Z1,
+  FORD_Z,
+  channelX,
+  sampleHeight,
+  shelfAt,
+  smoothstep,
+  terrainSrgb,
+  waterHalf,
+} from "./field.ts";
+import { noise2 } from "./noise.ts";
+import { triCount, writeColor } from "./pen.ts";
 
 export function makeDetailTexture(): THREE.DataTexture {
   const s = 128;
@@ -34,19 +51,19 @@ export function makeDetailTexture(): THREE.DataTexture {
   return tex;
 }
 
-function roughAt(x: number, z: number): number {
+/** Roughness map resolution (VP lock §5.2: ≥ 384², ≤ 0.19 m texel). */
+export const ROUGH_SIZE = 384;
+
+/** VP lock §5.2: wet 0.60 at the waterline → 0.92 at the top of the wet band; dry bank 0.92; grass 0.95; tread 0.97. */
+export function roughAt(x: number, z: number): number {
   const a = Math.abs(x - channelX(z));
   const shelf = Math.max(shelfAt(x, z, -1).w, shelfAt(x, z, 1).w);
-  const gravel = 0.93;
-  const wet = 0.7;
+  const out = a - waterHalf(z);
+  const wet = 0.6;
+  const dry = 0.92;
   const grass = 0.95;
-  let r = grass;
-  if (a < 4.15) {
-    const toWet = smoothstep(1.7, 2.35, a);
-    const toGrass = smoothstep(3.35, 4.15, a);
-    const bank = gravel + (wet - gravel) * toWet;
-    r = bank + (grass - bank) * toGrass;
-  }
+  let r = wet + (dry - wet) * smoothstep(0, WET_BAND, out);
+  r += (grass - dry) * smoothstep(WET_BAND + DRY_BAND - 0.15, WET_BAND + DRY_BAND + 0.25, out);
   if (shelf > 0.28) {
     const on = smoothstep(0.28, 0.78, shelf);
     r = r * (1 - on) + 0.97 * on;
@@ -55,7 +72,7 @@ function roughAt(x: number, z: number): number {
 }
 
 function makeRoughnessMap(): THREE.DataTexture {
-  const s = 192;
+  const s = ROUGH_SIZE;
   const data = new Uint8Array(s * s * 4);
   for (let row = 0; row < s; row++) {
     const v = row / (s - 1);
@@ -93,9 +110,7 @@ function paint(geo: THREE.BufferGeometry, colorAt: (x: number, y: number, z: num
 }
 
 export function buildTerrain(detail: THREE.DataTexture) {
-  const segX = 132;
-  const segZ = 156;
-  const geo = new THREE.PlaneGeometry(X1 - X0, Z1 - Z0, segX, segZ);
+  const geo = new THREE.PlaneGeometry(X1 - X0, Z1 - Z0, SEG_X, SEG_Z);
   geo.rotateX(-Math.PI / 2);
   geo.translate((X0 + X1) / 2, 0, (Z0 + Z1) / 2);
   const pos = geo.getAttribute("position");
@@ -138,7 +153,7 @@ function buildWater() {
   for (let z = zStart; z >= zEnd; z -= step) {
     const cx = channelX(z);
     const pool = 1 - Math.min(1, Math.abs(z - FORD_Z) / 6);
-    const half = 2.05 + Math.sin(z * 0.17) * 0.18 + pool * pool * 1.25;
+    const half = waterHalf(z);
     const along = noise2(z * 0.11, 2.2);
     const deepAmt = Math.min(0.82, 0.16 + along * 0.34 + pool * pool * 0.4);
     const body = mix(srgb(HEX.water), srgb(HEX.waterDeep), deepAmt);

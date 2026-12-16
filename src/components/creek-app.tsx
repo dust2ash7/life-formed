@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { GLTFExporter } from "three/addons/exporters/GLTFExporter.js";
-import { X0, X1, Z0, Z1, FORD_Z, bendPose, bridgeLayout, platePose, walkStart, walkSurface } from "@/creek/field";
+import { X0, X1, Z0, Z1, FORD_Z, bendPose, bridgeLayout, limitWalkZ, platePose, walkStart, walkSurface } from "@/creek/field";
 import { buildPropKit } from "@/creek/props";
 import { createWorld, type AssetStat, type WorldHandle } from "@/creek/world";
 import { Notes, type DraftApi } from "@/components/notes";
@@ -457,6 +457,7 @@ export function CreekApp() {
         pz += fz * speed * dt;
         px = Math.min(X1 - 2, Math.max(X0 + 2, px));
         pz = Math.min(Z1 - 2, Math.max(Z0 + 2, pz));
+        pz = limitWalkZ(px, pz);
         world.ash.group.position.set(px, walkSurface(px, pz), pz);
         world.ash.group.rotation.y = yaw + Math.PI;
         playClip(ashBag, Math.abs(speed) > 0.08 ? "walk" : "idle");

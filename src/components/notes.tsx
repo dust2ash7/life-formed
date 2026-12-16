@@ -263,9 +263,9 @@ export function Notes({
         <h2 className="font-display text-lg">Wiring</h2>
         <ul className="mt-2 list-disc space-y-2 pl-4 text-sm text-moss">
           <li>One unit is one meter. +Y is up. The origin sits on the ravine floor near the plank bridge. Named nodes, ground-contact pivots, matte materials.</li>
-          <li>Terrain collider is the heightfield. Walk height is the bridge deck, then a ford stone top, then the sample. The mesh does not overhang.</li>
+          <li>Terrain collider is the heightfield. Walk height is the bridge deck, then a ford stone top, then the drawn terrain triangles (meshHeight), so feet match the mesh. The west walk stops at draft z −34.4. The mesh does not overhang.</li>
           <li>Bridge pivot is the west abutment, on the ground. The deck is about two meters along the creek. Collide the span at deck height, not the rails.</li>
-          <li>Ford is four stones named Ford_Stone_0 through _3. Pivot is the bottom center. The last two are wet. Collide the treads only. They are one crossing, not a second bridge.</li>
+          <li>Ford is four stones named Ford_Stone_0 through _3, a scenic step-on spot beside the trail, not a crossing. Tops 0.58 / 0.58 / 0.50 / 0.48 (draft). Pivot is the bottom center. Meshes seat each bottom 3 cm into the bed. Each collider follows its stone&apos;s rotation. Collide the treads only.</li>
           <li>Rocks and plants pivot on the ground. They are dressing. Large dry stones can block. Grass, reeds, and ferns should not.</li>
           <li>Keepers pivot on the feet. Ash bones are prefixed Ash_. Reed bones are prefixed Reed_. Idle is 3.4 s. Walk is 1.2 s at 0.95 m/s. Slots are skin, cloth, hair, leather.</li>
           <li>Water is a visual ribbon at about 0.2 m. Do not collide it. Fog is a soft exponential mist, not a black wash.</li>

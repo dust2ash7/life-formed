@@ -1,6 +1,6 @@
 import * as THREE from "three";
-import { vary, type RGB } from "./color";
-import { noise2 } from "./noise";
+import { vary, type RGB } from "./color.ts";
+import { noise2 } from "./noise.ts";
 
 const UP = new THREE.Vector3(0, 1, 0);
 const tmpC = new THREE.Color();
