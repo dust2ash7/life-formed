@@ -20,7 +20,7 @@ import { GHOST_SPOTS, buildGhosts } from "./ghosts";
 import { buildKeeper, type KeeperHandle } from "./keeper";
 import { LIGHTS, paintSky } from "./light";
 import { noise2 } from "./noise";
-import { buildPropKit, type Proto } from "./props";
+import { buildPropKit, nearRockProto, type Proto, type RockKind } from "./props";
 import { animateWater, buildTerrain, makeDetailTexture } from "./terrain";
 import { triCount } from "./pen";
 
@@ -109,9 +109,15 @@ export function createWorld(): WorldHandle {
     { kind: "Rock_Split", x: trailCenter(-8, 1) + 1.6, z: -8.4, yaw: 2.1 },
     { kind: "Rock_Slab", x: trailCenter(6.5, -1) - 1.7, z: 6.2, yaw: -0.5, scale: 0.75 },
     { kind: "Rock_Boulder", x: channelX(-16) - 6.5, z: -16, yaw: 0.8, scale: 1.15 },
-    { kind: "Rock_Slab", x: trailCenter(-12, -1) - 1.7, z: -12.4, yaw: 0.35, scale: 0.72 },
+    // VP M5a: moved from z -12.4 (trail - 1.7) to z -9.0 on the outer west shoulder, >= 3 m from bendPose's eye.
+    { kind: "Rock_Slab", x: trailCenter(-9, -1) - 1.7, z: -9.0, yaw: 0.35, scale: 0.72 },
     { kind: "Rock_Wedge", x: channelX(-14) - 2.7, z: -14.2, yaw: -0.5, wet: true, scale: 0.82 },
-    { kind: "Rock_Sentinel", x: trailCenter(FORD_Z, -1) - 2.3, z: FORD_Z + 0.4, yaw: 0.15, scale: 0.85 },
+    // VP M5b: moved out from trail - 2.3 to trail - 3.3 m so the walk camera never passes inside it.
+    { kind: "Rock_Sentinel", x: trailCenter(FORD_Z, -1) - 3.3, z: FORD_Z + 0.4, yaw: 0.15, scale: 0.85 },
+    // VP M5c: approach landmark at z 10.5, outer west shoulder (fern + low shrub added below).
+    { kind: "Rock_Slab", x: trailCenter(10.5, -1) - 2.2, z: 10.5, yaw: 0.6, scale: 0.8 },
+    // VP M5d: closure at draft z -33, Rock_Boulder across the tread end (2 shrubs added below).
+    { kind: "Rock_Boulder", x: trailCenter(-33, -1), z: -33, yaw: 0.3, scale: 0.7 },
     { kind: "Rock_River", x: channelX(FORD_Z) + 0.35, z: FORD_Z - 0.8, yaw: 1.2, wet: true, scale: 1.05 },
     { kind: "Rock_River", x: channelX(FORD_Z) - 0.7, z: FORD_Z + 1.1, yaw: 0.4, wet: true, scale: 0.8 },
     { kind: "Rock_River", x: trailCenter(19.2, -1) - 1.65, z: 19.35, yaw: 0.4, scale: 1.15 },
@@ -133,10 +139,36 @@ export function createWorld(): WorldHandle {
       scale: 0.85 + rng() * 0.4,
     });
   }
+  // VP M4: raise detail 2 -> 3 on Rock_Boulder, Rock_Slab and Rock_Sentinel within 6 m of a camera station.
+  const STATION_EYES: [number, number][] = [
+    [0.187, 20.5], // S1 Plate
+    [4.454, 34], // S0 wide
+    [-0.491, 13.293], // S2 approach
+    [2.024, -6], // S2b bridge hero
+    [6.627, 15], // S3 ravine
+    [-7.553, -12.4], // S4 Bend
+    [-1.83, 0.953], // S5 seam
+    [-10.672, -23.741], // S6 fade
+    [-11.533, -30], // S6b look-back
+    [3.102, 10.6], // C1 wet bank
+    [-7.939, -17.38], // C2 ford
+    [3.166, 6.2], // C3 wet rock
+  ];
+  const NEAR_KINDS = new Set(["Rock_Boulder", "Rock_Slab", "Rock_Sentinel"]);
+  const nearProtos = new Map<string, THREE.Mesh>();
+  const nearStation = (x: number, z: number) =>
+    STATION_EYES.some(([ex, ez]) => Math.hypot(ex - x, ez - z) <= 6);
+  const nearCounts: Record<string, number> = {};
   for (const h of heroes) {
-    const src = rockByName[h.kind]!;
+    let src = rockByName[h.kind]!;
+    if (NEAR_KINDS.has(h.kind) && nearStation(h.x, h.z)) {
+      if (!nearProtos.has(h.kind)) nearProtos.set(h.kind, nearRockProto(h.kind as RockKind, src).mesh);
+      src = nearProtos.get(h.kind)!;
+      nearCounts[h.kind] = (nearCounts[h.kind] ?? 0) + 1;
+    }
     const mesh = place(src, h.x, 0, h.z, h.yaw, h.scale ?? 1, h.wet ? kit.mats.wet : kit.mats.dry);
     mesh.position.y = sink(src, h.x, h.z);
+    mesh.userData.detail = src === rockByName[h.kind] ? 2 : 3;
     props.add(mesh);
   }
 
@@ -195,6 +227,8 @@ export function createWorld(): WorldHandle {
     [trailCenter(FORD_Z, -1) - 1.35, FORD_Z + 1.6],
     [trailCenter(-28, -1) - 1.2, -28],
     [trailCenter(-6.8, -1) - 1.15, -6.9],
+    // VP M5c: landmark fern at z 10.5.
+    [trailCenter(10.5, -1) - 1.75, 10.85],
   ];
   for (const [x, z] of fernSpots) {
     props.add(place(fern.mesh, x, sampleHeight(x, z), z, x * 0.2, 1));
@@ -206,6 +240,11 @@ export function createWorld(): WorldHandle {
     [channelX(-18) - 7, -18, 1.25],
     [trailCenter(-18, -1) - 1.55, -18.2, 0.82],
     [trailCenter(-30, -1) - 1.4, -30, 0.9],
+    // VP M5c: low shrub beside the z 10.5 landmark.
+    [trailCenter(10.5, -1) - 1.7, 10.0, 0.7],
+    // VP M5d: closure shrubs at draft z -33, scale 1.2, flanking the boulder.
+    [trailCenter(-33, -1) - 1.25, -33.1, 1.2],
+    [trailCenter(-33, -1) + 1.25, -32.9, 1.2],
   ];
   for (const [x, z, sc] of shrubSpots) {
     const mesh = place(shrub.mesh, x, sampleHeight(x, z) - 0.02, z, z * 0.15, sc);

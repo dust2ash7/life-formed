@@ -14,10 +14,10 @@ function rockMaterials() {
   });
   const wet = new THREE.MeshStandardMaterial({
     name: "Mat_Rock_Wet",
-    roughness: 0.64,
+    roughness: 0.6,
     metalness: 0,
     vertexColors: true,
-    color: new THREE.Color("#b4c3bb"),
+    color: new THREE.Color("#d0dad5"),
   });
   return { dry, wet };
 }
@@ -27,15 +27,19 @@ const ROCKS = {
   Rock_Boulder: { s: [0.92, 0.78, 1.02], n: 0.26, detail: 2, seed: 4.7, shear: 0 },
   Rock_Wedge: { s: [0.78, 0.9, 0.52], n: 0.18, detail: 2, seed: 8.2, shear: 0.5 },
   Rock_River: { s: [0.32, 0.22, 0.28], n: 0.1, detail: 1, seed: 2.4, shear: 0 },
-  Rock_Sentinel: { s: [0.46, 1.55, 0.4], n: 0.16, detail: 2, seed: 6.5, shear: 0.08 },
+  // VP M4: less egg-shaped. shear 0.08 -> 0.25, height 1.55 -> 1.2.
+  Rock_Sentinel: { s: [0.46, 1.2, 0.4], n: 0.16, detail: 2, seed: 6.5, shear: 0.25 },
   Rock_Split: { s: [1.15, 0.62, 0.78], n: 0.34, detail: 2, seed: 9.1, shear: 0.15 },
 } as const;
 
 export type RockKind = keyof typeof ROCKS;
 
-function makeRock(kind: RockKind): THREE.BufferGeometry {
+/** VP M4: detail 3 for near-camera rocks (set per instance in world.ts). */
+export const NEAR_DETAIL = 3;
+
+function makeRock(kind: RockKind, detail: number = ROCKS[kind].detail): THREE.BufferGeometry {
   const spec = ROCKS[kind];
-  const geo = new THREE.IcosahedronGeometry(1, spec.detail);
+  const geo = new THREE.IcosahedronGeometry(1, detail);
   const pos = geo.getAttribute("position");
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i);
@@ -74,6 +78,18 @@ function makeRock(kind: RockKind): THREE.BufferGeometry {
   geo.setAttribute("color", painted);
   geo.computeVertexNormals();
   return geo;
+}
+
+/** Detail-3 copy of a rock proto, sharing the proto material. Pivot stays ground contact, bottom center. */
+export function nearRockProto(kind: RockKind, base: THREE.Mesh): Proto {
+  const geo = makeRock(kind, NEAR_DETAIL);
+  const mesh = new THREE.Mesh(geo, base.material);
+  mesh.name = kind;
+  mesh.castShadow = true;
+  mesh.receiveShadow = true;
+  const tris = triCount(geo);
+  mesh.userData = { tris, pivot: "ground contact, bottom center" };
+  return { name: kind, mesh, tris };
 }
 
 export function buildRockProtos(mats: { dry: THREE.MeshStandardMaterial; wet: THREE.MeshStandardMaterial }) {
