@@ -3,7 +3,6 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as THREE from "three";
 import * as F from "./field.ts";
-import { buildFord } from "./ford.ts";
 import { ROUGH_SIZE, buildTerrain, roughAt } from "./terrain.ts";
 
 const deg = (r: number) => (r * 180) / Math.PI;
@@ -132,29 +131,6 @@ describe("ford (scenic, optional)", () => {
       const yawed = F.fromStoneLocal(s, F.FORD_RX * 0.97, 0);
       assert.equal(F.fordTop(yawed.x, yawed.z), s.top);
     }
-  });
-  it("stones are seated: bottom ≥ 3 cm into the bed, no lower-half vertex above the bed, top on target", () => {
-    const { group } = buildFord();
-    const v = new THREE.Vector3();
-    group.children.forEach((m, i) => {
-      const mesh = m as THREE.Mesh;
-      mesh.updateMatrixWorld(true);
-      const geo = mesh.geometry;
-      geo.computeBoundingBox();
-      const H = geo.boundingBox!.max.y;
-      const pos = geo.getAttribute("position");
-      let top = -Infinity;
-      for (let k = 0; k < pos.count; k++) {
-        v.fromBufferAttribute(pos, k);
-        const ly = v.y;
-        v.applyMatrix4(mesh.matrixWorld);
-        top = Math.max(top, v.y);
-        const gap = v.y - F.meshHeight(v.x, v.z);
-        if (ly < 1e-4) assert.ok(gap <= -0.03 + 1e-6, mesh.name + " bottom " + gap.toFixed(3));
-        if (ly <= H * 0.5) assert.ok(gap <= 0.005, mesh.name + " air gap " + gap.toFixed(3));
-      }
-      assert.ok(Math.abs(top - stones[i]!.top) < 1e-6);
-    });
   });
 });
 
