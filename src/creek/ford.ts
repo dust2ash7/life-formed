@@ -8,7 +8,7 @@ import { triCount, writeColor } from "./pen";
  * VP Creek Trail extended look lock v0.1, M3 / T7 / E5.
  * Stone tops in the draft datum (live water surface -0.435 maps to draft 0.40).
  */
-export const FORD_TOPS = [0.58, 0.58, 0.5, 0.46] as const;
+export const FORD_TOPS = [0.58, 0.58, 0.5, 0.48] as const; // Amendment v0.1.1: stone 3 top 0.46 -> 0.48
 /** Live water surface in the draft datum: WATER_Y 0.2 + 0.2 (VP live-water captures use waterDy 0.2). */
 export const LIVE_WATER_DRAFT = 0.4;
 /** Seat each stone bottom this far into the bed. */
