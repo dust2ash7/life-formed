@@ -1,8 +1,26 @@
 import * as THREE from "three";
-import { HEX, mix, srgb, vary, type RGB } from "./color";
-import { WATER_Y, X0, X1, Z0, Z1, FORD_Z, channelX, sampleHeight, shelfAt, smoothstep, terrainSrgb } from "./field";
-import { noise2 } from "./noise";
-import { triCount, writeColor } from "./pen";
+import { HEX, mix, srgb, vary, type RGB } from "./color.ts";
+import {
+  DRY_BAND,
+  SEG_X,
+  SEG_Z,
+  WATER_Y,
+  WET_BAND,
+  X0,
+  X1,
+  Z0,
+  Z1,
+  FORD_Z,
+  channelX,
+  sampleHeight,
+  shelfAt,
+  smoothstep,
+  terrainSrgb,
+  shoreLineA,
+  waterHalf,
+} from "./field.ts";
+import { noise2 } from "./noise.ts";
+import { triCount } from "./pen.ts";
 
 export function makeDetailTexture(): THREE.DataTexture {
   const s = 128;
@@ -34,19 +52,36 @@ export function makeDetailTexture(): THREE.DataTexture {
   return tex;
 }
 
-function roughAt(x: number, z: number): number {
+/**
+ * Shared terrain map grid (VP Amendment v0.1.5): 384 wide × 448 long, texel 72/383 = 0.188 m in x and
+ * 84/447 = 0.188 m in z (≤ 0.19 m). Colour and roughness use this one grid, the PlaneGeometry uv and the
+ * band edges in field.ts (shoreLineA, WET_BAND, DRY_BAND), so wet colour and wet shine cannot drift apart.
+ */
+export const MAP_W = 384;
+export const MAP_H = 448;
+/** Kept for earlier callers: the map width. */
+export const ROUGH_SIZE = MAP_W;
+
+/** World position of texel (col, row). Row 0 = z Z1 (north edge), matching PlaneGeometry uv v = 0 at z Z1. */
+export function mapTexelXZ(col: number, row: number): { x: number; z: number } {
+  return { x: X0 + (col / (MAP_W - 1)) * (X1 - X0), z: Z1 - (row / (MAP_H - 1)) * (Z1 - Z0) };
+}
+
+/** uv of a world position on the terrain maps (same as PlaneGeometry's uv). */
+export function terrainMapUv(x: number, z: number): { u: number; v: number } {
+  return { u: (x - X0) / (X1 - X0), v: (Z1 - z) / (Z1 - Z0) };
+}
+
+/** VP lock §5.2: wet 0.60 at the waterline → 0.92 at the top of the wet band; dry bank 0.92; grass 0.95; tread 0.97. */
+export function roughAt(x: number, z: number): number {
   const a = Math.abs(x - channelX(z));
   const shelf = Math.max(shelfAt(x, z, -1).w, shelfAt(x, z, 1).w);
-  const gravel = 0.93;
-  const wet = 0.7;
+  const out = a - shoreLineA(z);
+  const wet = 0.6;
+  const dry = 0.92;
   const grass = 0.95;
-  let r = grass;
-  if (a < 4.15) {
-    const toWet = smoothstep(1.7, 2.35, a);
-    const toGrass = smoothstep(3.35, 4.15, a);
-    const bank = gravel + (wet - gravel) * toWet;
-    r = bank + (grass - bank) * toGrass;
-  }
+  let r = wet + (dry - wet) * smoothstep(0, WET_BAND, out);
+  r += (grass - dry) * smoothstep(WET_BAND + DRY_BAND - 0.15, WET_BAND + DRY_BAND + 0.25, out);
   if (shelf > 0.28) {
     const on = smoothstep(0.28, 0.78, shelf);
     r = r * (1 - on) + 0.97 * on;
@@ -54,48 +89,79 @@ function roughAt(x: number, z: number): number {
   return r;
 }
 
-function makeRoughnessMap(): THREE.DataTexture {
-  const s = 192;
-  const data = new Uint8Array(s * s * 4);
-  for (let row = 0; row < s; row++) {
-    const v = row / (s - 1);
-    const z = Z1 - v * (Z1 - Z0);
-    for (let col = 0; col < s; col++) {
-      const u = col / (s - 1);
-      const x = X0 + u * (X1 - X0);
+function mapTexture(name: string): { tex: THREE.DataTexture; data: Uint8Array } {
+  const data = new Uint8Array(MAP_W * MAP_H * 4);
+  const tex = new THREE.DataTexture(data, MAP_W, MAP_H);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearFilter;
+  tex.generateMipmaps = false;
+  tex.flipY = false;
+  tex.needsUpdate = true;
+  tex.name = name;
+  return { tex, data };
+}
+
+export function makeRoughnessMap(): THREE.DataTexture {
+  const { tex, data } = mapTexture("Tex_Roughness_Terrain");
+  tex.colorSpace = THREE.NoColorSpace;
+  for (let row = 0; row < MAP_H; row++) {
+    for (let col = 0; col < MAP_W; col++) {
+      const { x, z } = mapTexelXZ(col, row);
       const byte = Math.round(roughAt(x, z) * 255);
-      const i = (row * s + col) * 4;
+      const i = (row * MAP_W + col) * 4;
       data[i] = byte;
       data[i + 1] = byte;
       data[i + 2] = byte;
       data[i + 3] = 255;
     }
   }
-  const tex = new THREE.DataTexture(data, s, s);
-  tex.colorSpace = THREE.NoColorSpace;
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.magFilter = THREE.LinearFilter;
-  tex.minFilter = THREE.LinearFilter;
-  tex.generateMipmaps = false;
-  tex.needsUpdate = true;
-  tex.name = "Tex_Roughness_Terrain";
   return tex;
 }
 
-function paint(geo: THREE.BufferGeometry, colorAt: (x: number, y: number, z: number) => RGB) {
-  const pos = geo.getAttribute("position");
-  const col = new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3);
-  for (let i = 0; i < pos.count; i++) {
-    writeColor(col, i, colorAt(pos.getX(i), pos.getY(i), pos.getZ(i)));
+/**
+ * Per-pixel terrain albedo (VP Amendment v0.1.5): terrainSrgb baked at 384×448, stored as sRGB bytes and
+ * decoded by the GPU (SRGBColorSpace), the same sRGB -> linear conversion pen.ts writeColor applied to the
+ * vertex colours it replaces. Multiplied once, with vertex colours off.
+ */
+export function makeColourMap(): THREE.DataTexture {
+  const { tex, data } = mapTexture("Tex_Colour_Terrain");
+  tex.colorSpace = THREE.SRGBColorSpace;
+  for (let row = 0; row < MAP_H; row++) {
+    for (let col = 0; col < MAP_W; col++) {
+      const { x, z } = mapTexelXZ(col, row);
+      const c = terrainSrgb(x, z);
+      const i = (row * MAP_W + col) * 4;
+      for (let k = 0; k < 3; k++) data[i + k] = Math.max(0, Math.min(255, Math.round(c[k]! * 255)));
+      data[i + 3] = 255;
+    }
   }
-  geo.setAttribute("color", col);
+  return tex;
+}
+
+/**
+ * Keeps Tex_Detail_Soft (0.9 ± 0.06, repeat 22×26) multiplying the colour map: map = colour × detail.
+ */
+function applyDetail(mat: THREE.MeshStandardMaterial, detail: THREE.DataTexture) {
+  detail.repeat.set(22, 26);
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.lfDetail = { value: detail };
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <map_pars_fragment>", "#include <map_pars_fragment>\nuniform sampler2D lfDetail;")
+      .replace(
+        "#include <map_fragment>",
+        `#ifdef USE_MAP
+  diffuseColor *= texture2D(map, vMapUv);
+#endif
+  diffuseColor *= texture2D(lfDetail, vMapUv * vec2(22.0, 26.0));`,
+      );
+  };
+  mat.customProgramCacheKey = () => "lf-terrain-colour-detail";
 }
 
 export function buildTerrain(detail: THREE.DataTexture) {
-  const segX = 132;
-  const segZ = 156;
-  const geo = new THREE.PlaneGeometry(X1 - X0, Z1 - Z0, segX, segZ);
+  const geo = new THREE.PlaneGeometry(X1 - X0, Z1 - Z0, SEG_X, SEG_Z);
   geo.rotateX(-Math.PI / 2);
   geo.translate((X0 + X1) / 2, 0, (Z0 + Z1) / 2);
   const pos = geo.getAttribute("position");
@@ -105,18 +171,20 @@ export function buildTerrain(detail: THREE.DataTexture) {
     pos.setY(i, sampleHeight(x, z));
   }
   geo.computeVertexNormals();
-  paint(geo, (x, _y, z) => terrainSrgb(x, z));
+  // Albedo is per pixel in Tex_Colour_Terrain (VP v0.1.5), not per vertex. No colour attribute is written,
+  // and vertex colours stay off so the albedo is applied once.
 
   const rough = makeRoughnessMap();
+  const colour = makeColourMap();
   const mat = new THREE.MeshStandardMaterial({
     name: "Mat_Terrain",
     roughness: 1,
     metalness: 0,
-    vertexColors: true,
-    map: detail,
+    vertexColors: false,
+    map: colour,
     roughnessMap: rough,
   });
-  mat.map!.repeat.set(22, 26);
+  applyDetail(mat, detail);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = "Terrain_Ravine";
   mesh.receiveShadow = true;
@@ -138,7 +206,7 @@ function buildWater() {
   for (let z = zStart; z >= zEnd; z -= step) {
     const cx = channelX(z);
     const pool = 1 - Math.min(1, Math.abs(z - FORD_Z) / 6);
-    const half = 2.05 + Math.sin(z * 0.17) * 0.18 + pool * pool * 1.25;
+    const half = waterHalf(z);
     const along = noise2(z * 0.11, 2.2);
     const deepAmt = Math.min(0.82, 0.16 + along * 0.34 + pool * pool * 0.4);
     const body = mix(srgb(HEX.water), srgb(HEX.waterDeep), deepAmt);
