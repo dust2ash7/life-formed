@@ -16,6 +16,7 @@ import {
   shelfAt,
   smoothstep,
   terrainSrgb,
+  shoreA,
   shoreLineA,
   waterHalf,
 } from "./field.ts";
@@ -212,8 +213,8 @@ function buildWater() {
     const body = mix(srgb(HEX.water), srgb(HEX.waterDeep), deepAmt);
     const lip = mix(body, srgb(HEX.water), 0.42);
     rows.push({
-      l: [cx - half, WATER_Y, z],
-      r: [cx + half, WATER_Y, z],
+      l: [cx - Math.max(half, shoreA(WATER_Y) + 0.1), WATER_Y, z],
+      r: [cx + Math.max(half, shoreA(WATER_Y) + 0.1), WATER_Y, z],
       c: body,
       lip,
     });
