@@ -8,7 +8,8 @@ export const Z0 = -48;
 export const Z1 = 36;
 export const BRIDGE_Z = 2.2;
 export const FORD_Z = -20;
-export const WATER_Y = 0.2;
+/** Water surface (draft). VP look-lock Amendment v0.1.3: 0.20 -> 0.40, proposed by Effects Director. */
+export const WATER_Y = 0.4;
 /** Terrain grid (Terrain_Ravine PlaneGeometry segments). Shared so walk height reads the drawn triangles. */
 export const SEG_X = 132;
 export const SEG_Z = 156;
@@ -42,11 +43,14 @@ export function trailCenter(z: number, side: 1 | -1): number {
   return channelX(z) + lateral(z, side);
 }
 
+/** Ford tread height (was WATER_Y + 0.22 at WATER_Y 0.20). Pinned so raising the water does not lift the trail. */
+export const FORD_TRAIL_Y = 0.42;
+
 export function trailDeck(z: number): number {
   const d = z - BRIDGE_Z;
   const climb = d >= 0 ? 1.36 + smoothstep(0, 26, d) * 0.62 : 1.36 + smoothstep(0, 22, -d) * 0.28;
   const ford = 1 - smoothstep(3.5, 14, Math.abs(z - FORD_Z));
-  return climb * (1 - ford) + (WATER_Y + 0.22) * ford;
+  return climb * (1 - ford) + FORD_TRAIL_Y * ford;
 }
 
 /**
@@ -149,13 +153,30 @@ export function landmarkSeat(): { x: number; z: number } {
   return seatCache;
 }
 
+/** Bed cap (was WATER_Y - 0.045 at WATER_Y 0.20). Pinned so the bed does not follow the water up. */
+export const BED_CAP = 0.155;
+
 function baseBank(a: number): number {
-  if (a < 2.15) return Math.min(WATER_Y - 0.045, 0.05 + a * 0.03);
+  if (a < 2.15) return Math.min(BED_CAP, 0.05 + a * 0.03);
   if (a < 4.05) {
     const t = (a - 2.15) / 1.9;
     return 0.14 + t * t * 0.92;
   }
   return 0.98 + (a - 4.05) * 0.56;
+}
+
+/**
+ * Lateral distance (m) from the channel centre to where the base bank profile meets water level waterY
+ * (inverse of baseBank's 2.15-4.05 m segment; noise, shelves and the ford sill ignored). About 2.64 m at
+ * WATER_Y 0.20 and 3.16 m at 0.40. Effects water spec v0.1.3: buildWater widens Water_Creek to shoreA(WATER_Y) + 0.10.
+ */
+export function shoreA(waterY: number): number {
+  return 2.15 + 1.9 * Math.sqrt((waterY - 0.14) / 0.92);
+}
+
+/** Waterline for the wet/dry profile: the drawn ribbon edge, or the bank meet at WATER_Y where that is further out. */
+export function shoreLineA(z: number): number {
+  return Math.max(waterHalf(z), shoreA(WATER_Y));
 }
 
 export type HeightParts = { h: number; cut: number };
@@ -196,12 +217,93 @@ export function heightParts(x: number, z: number): HeightParts {
   }
 
   h = bridgePad(x, z, h);
+  h = treadDryLift(x, z, h);
   h = fordApron(x, z, h);
   return { h: Math.max(0.02, h), cut };
 }
 
 export function sampleHeight(x: number, z: number): number {
   return heightParts(x, z).h;
+}
+
+
+/**
+ * Tread lift (VP Amendment v0.1.4, GD walkability ruling).
+ * 1. West ford tread 0.42 -> 0.50 (FORD_TREAD_Y) on a plateau z -16.2..-23.8 with 3.5 m smoothstep ramps, carried
+ *    across the flat tread and faded over its creek-side shoulder.
+ * 2. Creek-side tread edge and shoulder: the ground is raised to at least SHOULDER_DRY_Y out to SHOULDER_LIP past
+ *    the flat-tread edge, so the drawn triangles (0.545 m grid, which cut across the steep shoulder) stay above the
+ *    0.414 wave crest on every tread point. Past the lip the lift falls off smoothly to the old ground.
+ * The lift fades out toward the ford stones that stand in the water (Ford_Stone_2, Ford_Stone_3) so their sill stays
+ * under 0.40. Applied only where the old ground is low (ford, z 0..-5, anywhere else the shoulder is wet).
+ * Never lowers ground.
+ */
+export const WAVE_CREST = WATER_Y + 0.014;
+export const FORD_TREAD_Y = 0.5;
+export const SHOULDER_DRY_Y = 0.47;
+export const SHOULDER_LIP = 0.6;
+export const SHOULDER_RUN = 1.2;
+/** Lift fades out between these distances (m) outside the footprint of the in-water ford stones. */
+const SILL_KEEP_IN = 0.1;
+const SILL_KEEP_OUT = 1.2;
+
+function fordPlateau(z: number): number {
+  return smoothstep(-12.7, -16.2, z) * (1 - smoothstep(-23.8, -27.3, z));
+}
+
+let rawDepth = 0;
+function sampleRaw(x: number, z: number): number {
+  rawDepth++;
+  const h = heightParts(x, z).h;
+  rawDepth--;
+  return h;
+}
+
+/** 0 on and beside the in-water ford stones, 1 away from them. */
+function sillKeep(x: number, z: number): number {
+  if (Math.abs(z - FORD_Z) > 4) return 1;
+  let k = 1;
+  const sts = fordSpecs();
+  for (const st of sts.slice(2)) {
+    // The sill around the in-water stones is kept low on every side.
+    k = Math.min(k, smoothstep(SILL_KEEP_IN, SILL_KEEP_OUT, stoneEdgeDist(st, x, z)));
+  }
+  return k;
+}
+
+function treadDryLift(x: number, z: number, h: number): number {
+  if (rawDepth > 0) return h;
+  if (z > 6 || z < -30) return h;
+  const west = trailCenter(z, -1);
+  const east = trailCenter(z, 1);
+  // Nearest trail decides the side; the east ford tread gets the same 0.50 plateau (crest touches it too).
+  const side: 1 | -1 = Math.abs(x - west) <= Math.abs(x - east) ? -1 : 1;
+  const c = side < 0 ? west : east;
+  const toCreek = c < channelX(z) ? 1 : -1;
+  const d = (x - c) * toCreek;
+  if (d < -4.5) return h;
+  const s = shelfAt(c, z, side);
+  if (s.along < 0.5) return h;
+  if (side > 0) {
+    const ford = fordPlateau(z);
+    if (ford <= 0) return h;
+    const u = d - s.inner;
+    const lat = u <= 0.3 ? 1 : 1 - smoothstep(0.3, 0.3 + SHOULDER_RUN, u);
+    // Fade out on the outer (bank) side past the flat tread so the east bank keeps its profile.
+    const outFade = d >= -s.inner ? 1 : 1 - smoothstep(s.inner, s.outer, -d);
+    if (lat <= 0 || outFade <= 0) return h;
+    return Math.max(h, h + Math.max(0, FORD_TREAD_Y - sampleRaw(c, z)) * ford * lat * outFade);
+  }
+  const u = d - s.inner;
+  const lat = u <= SHOULDER_LIP ? 1 : 1 - smoothstep(SHOULDER_LIP, SHOULDER_LIP + SHOULDER_RUN, u);
+  if (lat <= 0) return h;
+  const keep = sillKeep(x, z);
+  if (keep <= 0) return h;
+  let target = h;
+  const ford = fordPlateau(z);
+  if (ford > 0) target += Math.max(0, FORD_TREAD_Y - sampleRaw(c, z)) * ford * lat;
+  if (u > -0.3 && target < SHOULDER_DRY_Y) target += (SHOULDER_DRY_Y - target) * lat;
+  return Math.max(h, h + (target - h) * keep);
 }
 
 /** Bridge approach pads: tread ground meets the deck within PAD_LIP (was a 2.5–5.8 cm lip). */
@@ -414,9 +516,13 @@ export function fordTop(x: number, z: number): number | null {
   return null;
 }
 
-/** Movement limit: the west bank walk ends at WALK_END_Z (soft stop in front of it). */
-export function limitWalkZ(x: number, z: number): number {
-  if (z < WALK_END_Z && x < channelX(z)) return WALK_END_Z;
+/**
+ * Movement limit: the walk ends at WALK_END_Z across the whole ravine (west trail, creek bed and east bank),
+ * so the creek bed and the east side cannot bypass the closure (QA F-2, GD ruling Dec 23). Walking back
+ * (z > WALK_END_Z) is unaffected. Soft stop in front of it.
+ */
+export function limitWalkZ(_x: number, z: number): number {
+  if (z < WALK_END_Z) return WALK_END_Z;
   return z;
 }
 
@@ -449,7 +555,7 @@ export function terrainSrgb(x: number, z: number): RGB {
   const shelf = treadShelf(x, z);
   const n = noise2(x * 0.35, z * 0.35);
   const n2 = noise2(x * 1.3 + 4, z * 1.1);
-  const wl = waterHalf(z);
+  const wl = shoreLineA(z);
   const grass = vary(mix(srgb(HEX.grassDeep), srgb(HEX.grass), n), n2, 0.05);
   // Under the ribbon: bed colour only. Out of the water: wetToe → wetTop, dryBank, then grass.
   const bed = vary(srgb(HEX.wet), n, 0.03);

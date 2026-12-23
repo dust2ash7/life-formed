@@ -16,6 +16,7 @@ import {
   shelfAt,
   smoothstep,
   terrainSrgb,
+  shoreLineA,
   waterHalf,
 } from "./field.ts";
 import { noise2 } from "./noise.ts";
@@ -58,7 +59,7 @@ export const ROUGH_SIZE = 384;
 export function roughAt(x: number, z: number): number {
   const a = Math.abs(x - channelX(z));
   const shelf = Math.max(shelfAt(x, z, -1).w, shelfAt(x, z, 1).w);
-  const out = a - waterHalf(z);
+  const out = a - shoreLineA(z);
   const wet = 0.6;
   const dry = 0.92;
   const grass = 0.95;

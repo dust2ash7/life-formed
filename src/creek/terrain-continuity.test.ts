@@ -185,10 +185,11 @@ describe("cut bank (VP lock T3)", () => {
 describe("wet/dry and roughness (VP lock §5.2, T1, T2)", () => {
   it("wet margin is 25–35 % darker than the dry bank at every z, near and far (no baked mist)", () => {
     let checked = 0;
-    for (const z of [24, 16, 8, -4, -12, -24, -30, -36]) {
+    // Sections keyed to the 0.40 waterline shoreLineA(z) (VP v0.1.3); tread/cut sections are skipped below.
+    for (const z of [28, 24, 20, 16, 12, 8, -4, -8, -12, -16, -24, -27, -30, -33, -36, -40]) {
       for (const sgn of [1, -1]) {
         const cx = F.channelX(z);
-        const wl = F.waterHalf(z);
+        const wl = F.shoreLineA(z);
         const at = (o: number) => F.terrainSrgb(cx + sgn * (wl + o), z);
         const plain = (o: number) => {
           const x = cx + sgn * (wl + o);
@@ -208,7 +209,7 @@ describe("wet/dry and roughness (VP lock §5.2, T1, T2)", () => {
   it("roughness 0.60 at the waterline → 0.92 at the top of the wet band; map ≥ 384²", () => {
     assert.ok(ROUGH_SIZE >= 384);
     for (const z of [16, -4, -12]) {
-      const x = F.channelX(z) + F.waterHalf(z);
+      const x = F.channelX(z) + F.shoreLineA(z);
       if (F.shelfAt(x, z, -1).w > 0.28 || F.shelfAt(x, z, 1).w > 0.28) continue;
       assert.ok(Math.abs(roughAt(x, z) - 0.6) < 0.01);
       assert.ok(Math.abs(roughAt(x + F.WET_BAND, z) - 0.92) < 0.01);
@@ -221,5 +222,89 @@ describe("pacing (VP lock T6)", () => {
     assert.ok((F.REST_PADS as readonly number[]).includes(28));
     const seat = F.landmarkSeat();
     assert.ok(Math.abs(F.sampleHeight(seat.x, seat.z) - F.walkSurface(tc(10.5), 10.5)) < 0.1);
+  });
+});
+
+describe("water 0.40 and ford tread lift (VP v0.1.3, v0.1.4; GD walkability)", () => {
+  const CREST = F.WATER_Y + 0.014;
+  it("WATER_Y is 0.40, deck and bed cap stay pinned, shoreA(0.40) ≈ 3.160", () => {
+    assert.equal(F.WATER_Y, 0.4);
+    assert.equal(F.FORD_TRAIL_Y, 0.42);
+    assert.equal(F.BED_CAP, 0.155);
+    assert.ok(Math.abs(F.shoreA(0.4) - 3.16) < 0.001, "shoreA " + F.shoreA(0.4).toFixed(4));
+    for (let z = 30; z >= -44; z -= 1) assert.ok(F.shoreLineA(z) >= F.shoreA(F.WATER_Y) - 1e-12);
+  });
+  it("ford tops 0.58 / 0.58 / 0.50 / 0.48, clear +18/+18/+10/+8 cm over 0.40, fordTop agrees", () => {
+    const L = F.fordLayout();
+    assert.deepEqual(L.map((s) => s.top), [0.58, 0.58, 0.5, 0.48]);
+    assert.deepEqual(L.map((s) => F.fordTop(s.x, s.z)), [0.58, 0.58, 0.5, 0.48]);
+    const clear = L.map((s) => Math.round((s.top - F.WATER_Y) * 100));
+    assert.deepEqual(clear, [18, 18, 10, 8]);
+    assert.ok(L[3]!.top - CREST >= 0.066 - 1e-9);
+    const trail = F.meshHeight(tc(-19.78), -19.78);
+    assert.ok(Math.abs(L[0]!.top - trail - 0.08) < 0.005, "trail->stone 1 " + (L[0]!.top - trail).toFixed(3));
+    assert.deepEqual([L[1]!.top - L[0]!.top, L[1]!.top - L[2]!.top, L[2]!.top - L[3]!.top].map((v) => Math.round(v * 100)), [0, 8, 2]);
+  });
+  it("west (and east) ford tread lifted to 0.50 on ≥ 3 m ramps at ≤ 12°, ramp steps ≤ 2 cm", () => {
+    for (const side of [-1, 1] as const) {
+      for (const z of [-17, -20, -23]) assert.ok(Math.abs(F.meshHeight(F.trailCenter(z, side), z) - 0.5) < 0.003, "side " + side + " z " + z);
+    }
+    assert.ok(Math.abs(-12.7 - -16.2) >= 3 && Math.abs(-23.8 - -27.3) >= 3);
+    for (const side of [-1, 1] as const) {
+      for (let z = -10; z >= -30; z -= 0.05) {
+        const c = F.trailCenter(z, side);
+        const c2 = F.trailCenter(z - 0.25, side);
+        const h = F.walkSurface(c, z);
+        const h2 = F.walkSurface(c2, z - 0.25);
+        const s = deg(Math.atan(Math.abs(h - h2) / Math.hypot(0.25, c - c2)));
+        assert.ok(s <= 12, "ramp slope " + s.toFixed(2) + " side " + side + " z " + z.toFixed(2));
+        const hb = F.walkSurface(F.trailCenter(z + 0.25, side), z + 0.25);
+        assert.ok(Math.abs(hb - 2 * h + h2) <= 0.02, "ramp step at z " + z.toFixed(2));
+      }
+    }
+  });
+  it("no flat-tread point on either trail is under the 0.414 wave crest", () => {
+    let mn = Infinity;
+    for (let z = 34; z >= F.WALK_END_Z; z -= 0.05) {
+      for (const side of [-1, 1] as const) {
+        const c = F.trailCenter(z, side);
+        const s0 = F.shelfAt(c, z, side);
+        if (s0.along < 0.5) continue;
+        const to = c < F.channelX(z) ? 1 : -1;
+        for (let d = -s0.inner; d <= s0.inner; d += 0.05) {
+          const x = c + to * d;
+          if (F.fordTop(x, z) != null || F.onBridge(x, z)) continue;
+          mn = Math.min(mn, F.meshHeight(x, z) - CREST);
+        }
+      }
+    }
+    assert.ok(mn > 0.005, "min flat tread clearance over crest " + mn.toFixed(4));
+  });
+  it("sill (off the tread shoulder) around the in-water ford stones stays under 0.40", () => {
+    for (const s of F.fordSpecs().slice(2)) {
+      for (let a = 0; a < 72; a++) {
+        for (let o = 0.02; o <= 0.6; o += 0.04) {
+          const t = (a / 72) * Math.PI * 2;
+          const p = F.fromStoneLocal(s, Math.cos(t) * (F.FORD_RX + o), Math.sin(t) * (F.FORD_RZ + o));
+          if (F.fordTop(p.x, p.z) != null) continue;
+          if (F.shelfAt(p.x, p.z, -1).w >= 0.28) continue; // tread shoulder beside the stone is not sill
+          assert.ok(F.meshHeight(p.x, p.z) < F.WATER_Y, s.name + " sill " + F.meshHeight(p.x, p.z).toFixed(3));
+        }
+      }
+    }
+  });
+});
+
+describe("movement limit across the ravine (QA F-2, GD ruling)", () => {
+  it("clamps at -34.4 on the west trail, the channel centre / x -0.6616 and the east bank; leaves z > -34.4", () => {
+    assert.equal(F.WALK_END_Z, -34.4);
+    assert.equal(F.limitWalkZ(tc(-40), -40), -34.4);
+    assert.equal(F.limitWalkZ(F.channelX(-40), -40), -34.4);
+    assert.equal(F.limitWalkZ(-0.6616, -46), -34.4);
+    assert.equal(F.limitWalkZ(F.trailCenter(-40, 1), -40), -34.4);
+    assert.equal(F.limitWalkZ(tc(-20), -20), -20);
+    assert.equal(F.limitWalkZ(-0.6616, -34.4), -34.4);
+    assert.equal(F.limitWalkZ(F.trailCenter(-30, 1), -30), -30);
+    assert.equal(F.limitWalkZ(tc(10), 10), 10);
   });
 });
