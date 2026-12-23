@@ -130,6 +130,8 @@ export function buildTerrain(detail: THREE.DataTexture) {
   return { group, mesh, water, tris: triCount(geo) + triCount(water.geometry) };
 }
 
+import { shoreA } from "./field.ts";
+
 function buildWater() {
   const zStart = 30;
   const zEnd = -44;
@@ -144,8 +146,8 @@ function buildWater() {
     const body = mix(srgb(HEX.water), srgb(HEX.waterDeep), deepAmt);
     const lip = mix(body, srgb(HEX.water), 0.42);
     rows.push({
-      l: [cx - half, WATER_Y, z],
-      r: [cx + half, WATER_Y, z],
+      l: [cx - Math.max(half, shoreA(WATER_Y) + 0.1), WATER_Y, z],
+      r: [cx + Math.max(half, shoreA(WATER_Y) + 0.1), WATER_Y, z],
       c: body,
       lip,
     });

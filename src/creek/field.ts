@@ -234,3 +234,12 @@ export function walkStart(): { x: number; z: number; yaw: number } {
   const z = 17.5;
   return { x: trailCenter(z, -1), z, yaw: 0 };
 }
+
+/**
+ * Lateral distance (m) from the channel centre to where the base bank profile meets water level waterY
+ * (inverse of baseBank's 2.15-4.05 m segment; noise, shelves and the ford sill ignored). About 2.64 m at
+ * WATER_Y 0.20 and 3.16 m at 0.40. Effects water spec v0.1.3: buildWater widens Water_Creek to shoreA(WATER_Y) + 0.10.
+ */
+export function shoreA(waterY: number): number {
+  return 2.15 + 1.9 * Math.sqrt((waterY - 0.14) / 0.92);
+}
