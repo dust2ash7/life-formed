@@ -12,14 +12,7 @@ function rockMaterials() {
     metalness: 0,
     vertexColors: true,
   });
-  const wet = new THREE.MeshStandardMaterial({
-    name: "Mat_Rock_Wet",
-    roughness: 0.6,
-    metalness: 0,
-    vertexColors: true,
-    color: new THREE.Color("#d0dad5"),
-  });
-  return { dry, wet };
+  return { dry };
 }
 
 const ROCKS = {
@@ -92,7 +85,7 @@ export function nearRockProto(kind: RockKind, base: THREE.Mesh): Proto {
   return { name: kind, mesh, tris };
 }
 
-export function buildRockProtos(mats: { dry: THREE.MeshStandardMaterial; wet: THREE.MeshStandardMaterial }) {
+export function buildRockProtos(mats: { dry: THREE.MeshStandardMaterial }) {
   const protos: Proto[] = [];
   (Object.keys(ROCKS) as RockKind[]).forEach((kind) => {
     const geo = makeRock(kind);
