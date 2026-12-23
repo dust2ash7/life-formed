@@ -293,6 +293,28 @@ describe("water 0.40 and ford tread lift (VP v0.1.3, v0.1.4; GD walkability)", (
       }
     }
   });
+  it("channel bed more than 0.3 m inside shoreLineA stays under WATER_Y 0.40 (off the tread/shoulder)", () => {
+    let n = 0;
+    let worst = -Infinity;
+    let at = "";
+    for (let z = 30; z >= -44; z -= 0.1) {
+      const cx = F.channelX(z);
+      const wl = F.shoreLineA(z) - 0.3;
+      for (let a = -wl; a <= wl; a += 0.05) {
+        const x = cx + a;
+        if (Math.max(F.shelfAt(x, z, -1).w, F.shelfAt(x, z, 1).w) >= 0.28 || F.fordTop(x, z) != null) continue;
+        const h = F.meshHeight(x, z);
+        if (h > F.WATER_Y) {
+          n++;
+          if (h > worst) {
+            worst = h;
+            at = `${x.toFixed(2)}, ${z.toFixed(1)}`;
+          }
+        }
+      }
+    }
+    assert.equal(n, 0, `${n} bed points above ${F.WATER_Y}, max ${worst.toFixed(3)} at (${at})`);
+  });
 });
 
 describe("movement limit across the ravine (QA F-2, GD ruling)", () => {

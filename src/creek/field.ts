@@ -292,7 +292,7 @@ function treadDryLift(x: number, z: number, h: number): number {
     // Fade out on the outer (bank) side past the flat tread so the east bank keeps its profile.
     const outFade = d >= -s.inner ? 1 : 1 - smoothstep(s.inner, s.outer, -d);
     if (lat <= 0 || outFade <= 0) return h;
-    return Math.max(h, h + Math.max(0, FORD_TREAD_Y - sampleRaw(c, z)) * ford * lat * outFade);
+    return Math.max(h, h + Math.max(0, FORD_TREAD_Y - sampleRaw(c, z)) * ford * lat * outFade * bedKeep(x, z));
   }
   const u = d - s.inner;
   const lat = u <= SHOULDER_LIP ? 1 : 1 - smoothstep(SHOULDER_LIP, SHOULDER_LIP + SHOULDER_RUN, u);
@@ -303,7 +303,15 @@ function treadDryLift(x: number, z: number, h: number): number {
   const ford = fordPlateau(z);
   if (ford > 0) target += Math.max(0, FORD_TREAD_Y - sampleRaw(c, z)) * ford * lat;
   if (u > -0.3 && target < SHOULDER_DRY_Y) target += (SHOULDER_DRY_Y - target) * lat;
-  return Math.max(h, h + (target - h) * keep);
+  return Math.max(h, h + (target - h) * keep * bedKeep(x, z));
+}
+
+/** Channel-bed guard (Gate 1): the lift fades to nothing BED_KEEP_IN..BED_KEEP_OUT m inside shoreLineA. */
+const BED_KEEP_IN = 0;
+const BED_KEEP_OUT = 0.3;
+function bedKeep(x: number, z: number): number {
+  const inside = shoreLineA(z) - Math.abs(x - channelX(z));
+  return 1 - smoothstep(BED_KEEP_IN, BED_KEEP_OUT, inside);
 }
 
 /** Bridge approach pads: tread ground meets the deck within PAD_LIP (was a 2.5–5.8 cm lip). */
