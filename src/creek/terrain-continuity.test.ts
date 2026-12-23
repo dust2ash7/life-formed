@@ -308,3 +308,132 @@ describe("movement limit across the ravine (QA F-2, GD ruling)", () => {
     assert.equal(F.limitWalkZ(tc(10), 10), 10);
   });
 });
+
+describe("shared 384×448 colour + roughness maps (VP Amendment v0.1.5, Q-PR2-4)", () => {
+  const detail = () => new THREE.DataTexture(new Uint8Array(4), 1, 1);
+  it("both maps are 384×448 (texel ≤ 0.19 m in x and z) and share one grid and orientation", async () => {
+    const T = await import("./terrain.ts");
+    assert.equal(T.MAP_W, 384);
+    assert.equal(T.MAP_H, 448);
+    assert.ok((F.X1 - F.X0) / (T.MAP_W - 1) <= 0.19);
+    assert.ok((F.Z1 - F.Z0) / (T.MAP_H - 1) <= 0.19);
+    const { mesh } = buildTerrain(detail());
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    for (const t of [mat.map!, mat.roughnessMap!]) {
+      assert.equal((t.image as { width: number }).width, 384);
+      assert.equal((t.image as { height: number }).height, 448);
+      assert.equal(t.flipY, false);
+      assert.equal(t.wrapS, THREE.ClampToEdgeWrapping);
+    }
+    // Row 0 is z = Z1: geometry uv v = 0 there.
+    const top = T.mapTexelXZ(0, 0);
+    assert.equal(top.z, F.Z1);
+    assert.equal(top.x, F.X0);
+    const uv = mesh.geometry.getAttribute("uv");
+    const pos = mesh.geometry.getAttribute("position");
+    for (const i of [0, 500, 5000, pos.count - 1]) {
+      const m = T.terrainMapUv(pos.getX(i), pos.getZ(i));
+      assert.ok(Math.abs(m.u - uv.getX(i)) < 1e-5 && Math.abs(m.v - uv.getY(i)) < 1e-5, "uv mismatch at " + i);
+    }
+    // Roughness texels equal roughAt on the shared grid.
+    const rd = (mat.roughnessMap!.image as { data: Uint8Array }).data;
+    for (const [col, row] of [[200, 100], [150, 300], [230, 420], [90, 20]] as const) {
+      const { x, z } = T.mapTexelXZ(col, row);
+      assert.equal(rd[(row * 384 + col) * 4], Math.round(roughAt(x, z) * 255));
+    }
+  });
+  it("colour and roughness change bands at the same edges (shoreLineA, +WET_BAND)", async () => {
+    const T = await import("./terrain.ts");
+    const cd = T.makeColourMap().image.data as Uint8Array;
+    const rd = T.makeRoughnessMap().image.data as Uint8Array;
+    const Yb = (i: number) => lumY([cd[i]! / 255, cd[i + 1]! / 255, cd[i + 2]! / 255]);
+    let checked = 0;
+    for (let row = 20; row < 430; row += 7) {
+      const z = T.mapTexelXZ(0, row).z;
+      const wl = F.shoreLineA(z);
+      for (const sgn of [1, -1]) {
+        const probe = F.channelX(z) + sgn * (wl + F.WET_BAND + 0.5);
+        if (F.shelfAt(probe, z, -1).w > 0.05 || F.shelfAt(probe, z, 1).w > 0.05 || F.heightParts(probe, z).cut > 0.01) continue;
+        // dry reference: texel nearest wl + WET_BAND + 0.5
+        const dryCol = Math.round(((probe - F.X0) / (F.X1 - F.X0)) * 383);
+        const dryY = Yb((row * 384 + dryCol) * 4);
+        let roughEdge = NaN;
+        let colEdge = NaN;
+        let prevY = NaN;
+        let prevOut = NaN;
+        for (let col = 0; col < 384; col++) {
+          const { x } = T.mapTexelXZ(col, row);
+          const out = (x - F.channelX(z)) * sgn;
+          if (out < wl + 0.3 || out > wl + F.WET_BAND + 0.6) continue;
+          const i = (row * 384 + col) * 4;
+          if (Number.isNaN(roughEdge) && rd[i]! / 255 >= 0.9) roughEdge = out;
+          const y = Yb(i);
+          if (Number.isNaN(colEdge) && !Number.isNaN(prevY) && y > prevY * 1.04 && y > dryY * 0.9) colEdge = (out + prevOut) / 2;
+          prevY = y;
+          prevOut = out;
+        }
+        if (Number.isNaN(roughEdge) || Number.isNaN(colEdge)) continue;
+        checked++;
+        assert.ok(Math.abs(roughEdge - colEdge) <= 0.2, "band edge drift " + (roughEdge - colEdge).toFixed(3) + " z " + z.toFixed(1));
+        assert.ok(Math.abs(roughEdge - (wl + F.WET_BAND)) <= 0.2, "rough edge off wet band top " + roughEdge.toFixed(2));
+      }
+    }
+    assert.ok(checked >= 10, "only " + checked + " bank rows checked");
+  });
+  it("no double-darkening: vertex colours off, no colour attribute, map stores terrainSrgb once", async () => {
+    const T = await import("./terrain.ts");
+    const { mesh } = buildTerrain(detail());
+    const mat = mesh.material as THREE.MeshStandardMaterial;
+    assert.equal(mat.vertexColors, false);
+    assert.equal(mesh.geometry.getAttribute("color"), undefined);
+    assert.equal(mat.map!.colorSpace, THREE.SRGBColorSpace);
+    assert.equal(mat.roughnessMap!.colorSpace, THREE.NoColorSpace);
+    assert.equal(mat.color.getHex(), 0xffffff);
+    const cd = (mat.map!.image as { data: Uint8Array }).data;
+    let worst = 0;
+    for (let row = 0; row < 448; row += 13) {
+      for (let col = 0; col < 384; col += 11) {
+        const { x, z } = T.mapTexelXZ(col, row);
+        const c = F.terrainSrgb(x, z);
+        const i = (row * 384 + col) * 4;
+        for (let k = 0; k < 3; k++) worst = Math.max(worst, Math.abs(cd[i + k]! - Math.round(c[k]! * 255)));
+      }
+    }
+    assert.ok(worst <= 1, "colour map differs from terrainSrgb by " + worst);
+  });
+  it("flat tread stays dry-coloured and rough (0.97) out to its creek-side edge in the maps", async () => {
+    const T = await import("./terrain.ts");
+    const cd = T.makeColourMap().image.data as Uint8Array;
+    const rd = T.makeRoughnessMap().image.data as Uint8Array;
+    let n = 0;
+    for (let row = 0; row < 448; row++) {
+      const z = T.mapTexelXZ(0, row).z;
+      if (z > 34 || z < F.WALK_END_Z) continue;
+      for (const side of [-1, 1] as const) {
+        const c = F.trailCenter(z, side);
+        const s0 = F.shelfAt(c, z, side);
+        if (s0.along < 0.5) continue;
+        const to = c < F.channelX(z) ? 1 : -1;
+        const xe = c + to * s0.inner;
+        // nearest texel to the creek-side flat edge, nudged inward onto the flat tread
+        const col = Math.round(((xe - to * 0.1 - F.X0) / (F.X1 - F.X0)) * 383);
+        const i = (row * 384 + col) * 4;
+        const { x } = T.mapTexelXZ(col, row);
+        if (F.fordTop(x, z) != null || F.shelfAt(x, z, side).w < 0.9) continue;
+        n++;
+        assert.ok(rd[i]! / 255 >= 0.95, "tread edge roughness " + (rd[i]! / 255).toFixed(3) + " z " + z.toFixed(2));
+        const yEdge = lumY([cd[i]! / 255, cd[i + 1]! / 255, cd[i + 2]! / 255]);
+        const cc = Math.round(((c - F.X0) / (F.X1 - F.X0)) * 383);
+        const j = (row * 384 + cc) * 4;
+        const yC = lumY([cd[j]! / 255, cd[j + 1]! / 255, cd[j + 2]! / 255]);
+        assert.ok(yEdge / yC > 0.85, "tread edge darker than centre " + (yEdge / yC).toFixed(3) + " z " + z.toFixed(2));
+      }
+    }
+    assert.ok(n > 200, "only " + n + " tread edge texels");
+  });
+  it("Terrain_Ravine triangle count unchanged", () => {
+    const { mesh } = buildTerrain(detail());
+    const idx = mesh.geometry.getIndex()!;
+    assert.equal(idx.count / 3, F.SEG_X * F.SEG_Z * 2);
+  });
+});
